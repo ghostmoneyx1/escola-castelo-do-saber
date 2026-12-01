@@ -190,6 +190,18 @@ async function contar(supabase, filtro) {
   return count || 0;
 }
 
+/**
+ * O Meu Turninho (repositório separado, mesmo banco) manda avisos pelo mesmo
+ * chip e grava em `flex_whatsapp_messages`. O teto do dia vale pro chip, então
+ * conta junto. Tabela ausente ou erro: conta 0, a cobrança não para por isso.
+ */
+async function enviadosPeloTurninho(supabase, hoje) {
+  const { count, error } = await supabase
+    .from("flex_whatsapp_messages").select("id", { count: "exact", head: true })
+    .in("status", ["enviando", "enviado"]).gte("created_at", inicioDoDiaUtc(hoje));
+  return error ? 0 : count || 0;
+}
+
 export async function dispararCobranca({
   supabase, cfg, ativo, baseUrl, agora = new Date(), ritmo = RITMO_PADRAO,
 }) {
@@ -243,7 +255,8 @@ export async function dispararCobranca({
   // Um número que não deu pra conferir não pode derrubar a rodada: o cron só
   // passa uma vez por dia e os outros avisos do estágio se perderiam.
   const enviadosHoje = await contar(supabase, q =>
-    q.in("status", ["na_fila", "enviado"]).gte("created_at", inicioDoDiaUtc(hoje)));
+    q.in("status", ["na_fila", "enviado"]).gte("created_at", inicioDoDiaUtc(hoje)))
+    + await enviadosPeloTurninho(supabase, hoje);
   const vagas = Math.max(Math.min(ritmo.porRodada, ritmo.porDia - enviadosHoje, LOTE_MAX), 0);
   resumo.restantesHoje = prontos.length;
   if (!vagas) {

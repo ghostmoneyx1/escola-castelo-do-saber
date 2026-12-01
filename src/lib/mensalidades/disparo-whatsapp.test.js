@@ -29,19 +29,20 @@ function aluno(extra = {}) {
 }
 
 /** Supabase fake só com o que o disparo usa em whatsapp_messages. */
-function fakeSupabase(existentes = []) {
+function fakeSupabase(existentes = [], { turninho = [] } = {}) {
   const linhas = existentes.map((r, i) => ({ id: `old-${i}`, created_at: "2026-11-01T12:00:00Z", ...r }));
   const updates = [];
 
   // Consulta encadeável (.eq/.in/.gte) que resolve como o PostgREST: data ou count.
-  function consulta({ head }) {
+  function consulta({ head, tabela }) {
+    const fonte = tabela === "flex_whatsapp_messages" ? turninho : linhas;
     const filtros = [];
     const q = {
       eq(col, val) { filtros.push(l => l[col] === val); return q; },
       in(col, vals) { filtros.push(l => vals.includes(l[col])); return q; },
       gte(col, val) { filtros.push(l => String(l[col]) >= val); return q; },
       then(resolve) {
-        const data = linhas.filter(l => filtros.every(f => f(l)));
+        const data = fonte.filter(l => filtros.every(f => f(l)));
         return Promise.resolve(head ? { count: data.length, error: null } : { data, error: null }).then(resolve);
       },
     };
@@ -51,9 +52,9 @@ function fakeSupabase(existentes = []) {
   return {
     linhas,
     updates,
-    from() {
+    from(tabela) {
       return {
-        select: (_cols, opts = {}) => consulta({ head: opts.head }),
+        select: (_cols, opts = {}) => consulta({ head: opts.head, tabela }),
         insert: async novas => {
           novas.forEach((n, i) => linhas.push({ id: `new-${linhas.length + i}`, created_at: "2026-11-09T12:15:00Z", ...n }));
           return { error: null };
@@ -418,6 +419,19 @@ describe("disparo do dia", () => {
         supabase: sb, cfg, ativo: true, baseUrl, agora, ritmo: { porRodada: 6, porDia: 2, horaInicio: 8, horaFim: 18 },
       });
       expect(r2.parado).toMatch(/rodada anterior|teto/);
+    });
+
+    it("o teto do chip conta os avisos do Meu Turninho", async () => {
+      const sb = fakeSupabase([
+        { installment_id: "z1", stage: "D0", status: "enviado", created_at: "2026-11-09T12:05:00Z" },
+      ], { turninho: [
+        { status: "enviado", created_at: "2026-11-09T12:10:00Z" },
+        { status: "simulado", created_at: "2026-11-09T12:11:00Z" },
+      ] });
+      const r = await dispararCobranca({
+        supabase: sb, cfg, ativo: true, baseUrl, agora, ritmo: { porRodada: 6, porDia: 2, horaInicio: 8, horaFim: 18 },
+      });
+      expect(r.parado).toMatch(/teto/);
     });
   });
 
